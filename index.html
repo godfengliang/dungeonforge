@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DungeonForge — Procedural Dungeon Generator</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+tailwind.config = {
+  theme: {
+    extend: {
+      colors: {
+        brand: { 50:'#f8f9fa',100:'#e9ecef',200:'#dee2e6',300:'#ced4da',400:'#adb5bd',500:'#6c757d',600:'#495057',700:'#343a40',800:'#212529',900:'#0d1117' }
+      }
+    }
+  }
+}
+</script>
+<style>
+  body { background: #0d1117; }
+  ::-webkit-scrollbar { width: 8px; }
+  ::-webkit-scrollbar-track { background: #212529; }
+  ::-webkit-scrollbar-thumb { background: #495057; border-radius: 4px; }
+  ::-webkit-scrollbar-thumb:hover { background: #6c757d; }
+  input[type="range"] { -webkit-appearance: none; background: #343a40; height: 6px; border-radius: 3px; }
+  input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #6c757d; cursor: pointer; }
+  input[type="range"]::-webkit-slider-thumb:hover { background: #adb5bd; }
+  .room-item { transition: background 0.15s; }
+  .room-item:hover { background: #343a40; }
+  #canvasWrap { overflow: hidden; cursor: grab; position: relative; }
+  #canvasWrap:active { cursor: grabbing; }
+  #dungeonCanvas { position: absolute; top: 0; left: 0; }
+</style>
+</head>
+<body class="text-brand-200 min-h-screen flex flex-col">
+
+<!-- Header -->
+<header class="bg-brand-800 border-b border-brand-700 px-6 py-3 flex items-center gap-4 shrink-0">
+  <h1 class="text-xl font-bold text-brand-100 tracking-wide">DungeonForge</h1>
+  <span class="text-brand-400 text-sm">Procedural Dungeon Generator</span>
+</header>
+
+<div class="flex flex-1 overflow-hidden">
+
+  <!-- Left Sidebar: Controls -->
+  <aside class="w-72 bg-brand-800 border-r border-brand-700 p-4 flex flex-col gap-4 overflow-y-auto shrink-0">
+    <!-- Generation Params -->
+    <section>
+      <h2 class="text-sm font-semibold text-brand-300 uppercase tracking-wider mb-3">Generation</h2>
+
+      <label class="block mb-3">
+        <span class="text-xs text-brand-400">Room Count: <span id="roomCountVal">8</span></span>
+        <input type="range" id="roomCount" min="5" max="15" value="8" class="w-full mt-1">
+      </label>
+
+      <label class="block mb-3">
+        <span class="text-xs text-brand-400">Map Size</span>
+        <select id="mapSize" class="w-full mt-1 bg-brand-700 text-brand-200 border border-brand-600 rounded px-2 py-1.5 text-sm">
+          <option value="40">40 x 40</option>
+          <option value="60" selected>60 x 60</option>
+          <option value="80">80 x 80</option>
+        </select>
+      </label>
+
+      <label class="block mb-3">
+        <span class="text-xs text-brand-400">Seed (optional)</span>
+        <input type="text" id="seedInput" placeholder="random" class="w-full mt-1 bg-brand-700 text-brand-200 border border-brand-600 rounded px-2 py-1.5 text-sm placeholder-brand-500">
+      </label>
+
+      <label class="block mb-3">
+        <span class="text-xs text-brand-400">Style</span>
+        <select id="dungeonStyle" class="w-full mt-1 bg-brand-700 text-brand-200 border border-brand-600 rounded px-2 py-1.5 text-sm">
+          <option value="stone">Stone Dungeon</option>
+          <option value="cave">Cave</option>
+          <option value="scifi">Sci-fi Base</option>
+        </select>
+      </label>
+    </section>
+
+    <!-- Actions -->
+    <section class="flex flex-col gap-2">
+      <button onclick="generate()" class="bg-brand-600 hover:bg-brand-500 text-brand-100 font-semibold py-2 rounded transition">Generate</button>
+      <div class="grid grid-cols-3 gap-2">
+        <button onclick="zoomIn()" class="bg-brand-700 hover:bg-brand-600 text-brand-200 py-1.5 rounded text-sm transition">Zoom +</button>
+        <button onclick="zoomOut()" class="bg-brand-700 hover:bg-brand-600 text-brand-200 py-1.5 rounded text-sm transition">Zoom -</button>
+        <button onclick="resetZoom()" class="bg-brand-700 hover:bg-brand-600 text-brand-200 py-1.5 rounded text-sm transition">Fit</button>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <button onclick="toggleGrid()" id="btnGrid" class="bg-brand-700 hover:bg-brand-600 text-brand-200 py-1.5 rounded text-sm transition">Grid: Off</button>
+        <button onclick="toggleRoomNums()" id="btnRoomNums" class="bg-brand-700 hover:bg-brand-600 text-brand-200 py-1.5 rounded text-sm transition">Rooms: Off</button>
+      </div>
+      <button onclick="exportPNG()" class="bg-brand-600 hover:bg-brand-500 text-brand-100 font-semibold py-2 rounded transition">Export PNG</button>
+    </section>
+
+    <!-- Stats -->
+    <section id="stats" class="text-xs text-brand-400 space-y-1 mt-auto">
+    </section>
+  </aside>
+
+  <!-- Center: Canvas -->
+  <main class="flex-1 flex flex-col overflow-hidden">
+    <div id="canvasWrap" class="flex-1 bg-brand-900 relative">
+      <canvas id="dungeonCanvas"></canvas>
+    </div>
+  </main>
+
+  <!-- Right Sidebar: Room List -->
+  <aside class="w-64 bg-brand-800 border-l border-brand-700 flex flex-col shrink-0">
+    <h2 class="text-sm font-semibold text-brand-300 uppercase tracking-wider px-4 pt-4 pb-2">Rooms</h2>
+    <div id="roomList" class="flex-1 overflow-y-auto px-2 pb-4 space-y-1">
+      <p class="text-brand-500 text-xs px-2">Generate a dungeon to see rooms.</p>
+    </div>
+  </aside>
+</div>
+
+<script>
+// ─── Seeded PRNG (mulberry32) ───
+function mulberry32(a) {
+  return function() {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+// ─── Color Palettes ───
+const PALETTES = {
+  stone: {
+    wall:    '#3a3a4a',
+    floor:   '#6b6b7b',
+    corridor:'#5a5a6a',
+    door:    '#c9a84c',
+    stairUp: '#4caf50',
+    stairDown:'#e05555',
+    treasure:'#f5c842',
+    grid:    '#2a2a3a',
+    roomNum: '#e0e0e0',
+    bg:      '#1a1a2a'
+  },
+  cave: {
+    wall:    '#3d2b1f',
+    floor:   '#7a6352',
+    corridor:'#5e4838',
+    door:    '#b8860b',
+    stairUp: '#4caf50',
+    stairDown:'#e05555',
+    treasure:'#f5c842',
+    grid:    '#2e1e12',
+    roomNum: '#d4c4a8',
+    bg:      '#1a1008'
+  },
+  scifi: {
+    wall:    '#1a2a3a',
+    floor:   '#2e4a5e',
+    corridor:'#243a4e',
+    door:    '#00e5ff',
+    stairUp: '#76ff03',
+    stairDown:'#ff1744',
+    treasure:'#ffea00',
+    grid:    '#0f1a24',
+    roomNum: '#b0e0ff',
+    bg:      '#0a1018'
+  }
+};
+
+// ─── Tile Constants ───
+const WALL = 0, FLOOR = 1, CORRIDOR = 2, DOOR = 3, STAIR_UP = 4, STAIR_DOWN = 5, TREASURE = 6;
+
+// ─── State ───
+let dungeon = null;   // { tiles[][], rooms[], w, h, seed, style }
+let zoom = 1;
+let showGrid = false;
+let showRoomNums = false;
+const TILE_BASE = 8;
+
+// ─── DOM refs ───
+const $ = id => document.getElementById(id);
+const canvas = $('dungeonCanvas');
+const ctx = canvas.getContext('2d');
+const wrap = $('canvasWrap');
+
+// ─── Slider value display ───
+$('roomCount').addEventListener('input', e => $('roomCountVal').textContent = e.target.value);
+
+// ─── Pan state ───
+let panX = 0, panY = 0, panning = false, panStartX, panStartY, panStartPanX, panStartPanY;
+wrap.addEventListener('mousedown', e => { if (e.button === 0) { panning = true; panStartX = e.clientX; panStartY = e.clientY; panStartPanX = panX; panStartPanY = panY; } });
+wrap.addEventListener('mousemove', e => { if (!panning) return; panX = panStartPanX + (e.clientX - panStartX); panY = panStartPanY + (e.clientY - panStartY); render(); });
+wrap.addEventListener('mouseup', () => panning = false);
+wrap.addEventListener('mouseleave', () => panning = false);
+
+// ─── Zoom via wheel ───
+wrap.addEventListener('wheel', e => {
+  e.preventDefault();
+  const old = zoom;
+  if (e.deltaY < 0) zoom = Math.min(zoom * 1.15, 8);
+  else zoom = Math.max(zoom / 1.15, 0.25);
+  const rect = wrap.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+  panX = mx - (mx - panX) * (zoom / old);
+  panY = my - (my - panY) * (zoom / old);
+  render();
+}, { passive: false });
+
+// ═══════════════════════════════════════════════
+//  DUNGEON GENERATION
+// ═══════════════════════════════════════════════
+
+function generate() {
+  const roomCount = +$('roomCount').value;
+  const mapSize = +$('mapSize').value;
+  const seedStr = $('seedInput').value.trim();
+  const style = $('dungeonStyle').value;
+
+  // Create seed
+  let seed;
+  if (seedStr) {
+    seed = hashStr(seedStr);
+  } else {
+    seed = Math.floor(Math.random() * 0x7FFFFFFF);
+    $('seedInput').value = seed;
+  }
+
+  const rng = mulberry32(seed);
+  const w = mapSize, h = mapSize;
+
+  // Init tiles as wall
+  const tiles = [];
+  for (let y = 0; y < h; y++) {
+    tiles[y] = new Uint8Array(w); // all 0 = WALL
+  }
+
+  // ── Place Rooms ──
+  const rooms = [];
+  const minDim = Math.max(4, Math.floor(mapSize / 20));
+  const maxDim = Math.max(6, Math.floor(mapSize / 10));
+  const maxAttempts = roomCount * 30;
+
+  for (let attempt = 0; attempt < maxAttempts && rooms.length < roomCount; attempt++) {
+    const rw = minDim + Math.floor(rng() * (maxDim - minDim + 1));
+    const rh = minDim + Math.floor(rng() * (maxDim - minDim + 1));
+    const rx = 2 + Math.floor(rng() * (w - rw - 4));
+    const ry = 2 + Math.floor(rng() * (h - rh - 4));
+
+    // Check overlap with padding of 2
+    let overlap = false;
+    for (const r of rooms) {
+      if (rx - 2 < r.x + r.w && rx + rw + 2 > r.x && ry - 2 < r.y + r.h && ry + rh + 2 > r.y) {
+        overlap = true;
+        break;
+      }
+    }
+    if (overlap) continue;
+
+    const room = { x: rx, y: ry, w: rw, h: rh, id: rooms.length, type: 'normal' };
+    rooms.push(room);
+
+    // Carve floor
+    for (let yy = ry; yy < ry + rh; yy++) {
+      for (let xx = rx; xx < rx + rw; xx++) {
+        tiles[yy][xx] = FLOOR;
+      }
+    }
+  }
+
+  // ── Connect rooms with corridors (Nearest-neighbor + L-shape) ──
+  if (rooms.length > 1) {
+    const connected = [0];
+    const remaining = rooms.slice(1).map(r => r.id);
+
+    while (remaining.length > 0) {
+      let bestDist = Infinity, bestC = -1, bestR = -1;
+
+      for (const ci of connected) {
+        const cRoom = rooms[ci];
+        const cx = Math.floor(cRoom.x + cRoom.w / 2);
+        const cy = Math.floor(cRoom.y + cRoom.h / 2);
+        for (const ri of remaining) {
+          const rRoom = rooms[ri];
+          const rx2 = Math.floor(rRoom.x + rRoom.w / 2);
+          const ry2 = Math.floor(rRoom.y + rRoom.h / 2);
+          const d = Math.abs(cx - rx2) + Math.abs(cy - ry2);
+          if (d < bestDist) { bestDist = d; bestC = ci; bestR = ri; }
+        }
+      }
+
+      if (bestR === -1) break;
+
+      const roomA = rooms[bestC];
+      const roomB = rooms[bestR];
+      carveCorridor(tiles, roomA, roomB, w, h);
+
+      connected.push(bestR);
+      const idx = remaining.indexOf(bestR);
+      if (idx !== -1) remaining.splice(idx, 1);
+    }
+
+    // Add a few extra random connections for loops
+    const extraCount = Math.max(1, Math.floor(rooms.length / 4));
+    for (let i = 0; i < extraCount; i++) {
+      const a = Math.floor(rng() * rooms.length);
+      let b = Math.floor(rng() * rooms.length);
+      if (a === b) b = (b + 1) % rooms.length;
+      carveCorridor(tiles, rooms[a], rooms[b], w, h);
+    }
+  }
+
+  // ── Place Doors at room-corridor junctions ──
+  const doors = [];
+  for (const room of rooms) {
+    // Check perimeter tiles for corridor adjacencies
+    for (let yy = room.y - 1; yy <= room.y + room.h; yy++) {
+      for (let xx = room.x - 1; xx <= room.x + room.w; xx++) {
+        if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+        if (tiles[yy][xx] !== FLOOR && tiles[yy][xx] !== CORRIDOR) continue;
+        // Check if this tile is on the room border
+        const onBorder = (xx === room.x - 1 || xx === room.x + room.w ||
+                          yy === room.y - 1 || yy === room.y + room.h);
+        if (!onBorder) continue;
+        // Check if it's actually a corridor or floor adjacent to the room edge
+        if (tiles[yy][xx] === CORRIDOR) {
+          // Check if adjacent to room floor
+          let adjFloor = false;
+          for (const [dx, dy] of [[0,1],[0,-1],[1,0],[-1,0]]) {
+            const nx = xx + dx, ny = yy + dy;
+            if (nx >= room.x && nx < room.x + room.w && ny >= room.y && ny < room.y + room.h) {
+              if (tiles[ny][nx] === FLOOR) { adjFloor = true; break; }
+            }
+          }
+          if (adjFloor) {
+            tiles[yy][xx] = DOOR;
+            doors.push({ x: xx, y: yy, roomId: room.id });
+          }
+        }
+      }
+    }
+  }
+
+  // ── Place Stairs ──
+  if (rooms.length >= 2) {
+    // Stair up in first room
+    placeFeature(tiles, rooms[0], STAIR_UP);
+    rooms[0].type = 'entrance';
+    // Stair down in last room
+    placeFeature(tiles, rooms[rooms.length - 1], STAIR_DOWN);
+    rooms[rooms.length - 1].type = 'exit';
+  }
+
+  // ── Place Treasure Rooms ──
+  const treasureCount = Math.max(1, Math.floor(rooms.length / 4));
+  const candidates = rooms.filter(r => r.type === 'normal');
+  shuffleArray(candidates, rng);
+  for (let i = 0; i < Math.min(treasureCount, candidates.length); i++) {
+    placeFeature(tiles, candidates[i], TREASURE);
+    candidates[i].type = 'treasure';
+  }
+
+  // ── Store dungeon ──
+  dungeon = { tiles, rooms, w, h, seed, style };
+
+  // Reset view
+  resetZoom();
+
+  // Update UI
+  updateStats();
+  updateRoomList();
+  render();
+}
+
+function carveCorridor(tiles, roomA, roomB, w, h) {
+  const ax = Math.floor(roomA.x + roomA.w / 2);
+  const ay = Math.floor(roomA.y + roomA.h / 2);
+  const bx = Math.floor(roomB.x + roomB.w / 2);
+  const by = Math.floor(roomB.y + roomB.h / 2);
+
+  // L-shaped: horizontal then vertical, or vice versa (50/50)
+  const horizFirst = (Math.abs(ax - bx) > Math.abs(ay - by));
+
+  if (horizFirst) {
+    carveLine(tiles, ax, ay, bx, ay, w, h);
+    carveLine(tiles, bx, ay, bx, by, w, h);
+  } else {
+    carveLine(tiles, ax, ay, ax, by, w, h);
+    carveLine(tiles, ax, by, bx, by, w, h);
+  }
+}
+
+function carveLine(tiles, x0, y0, x1, y1, w, h) {
+  const dx = Math.sign(x1 - x0);
+  const dy = Math.sign(y1 - y0);
+  let x = x0, y = y0;
+  while (true) {
+    if (x >= 0 && x < w && y >= 0 && y < h) {
+      if (tiles[y][x] === WALL) tiles[y][x] = CORRIDOR;
+    }
+    if (x === x1 && y === y1) break;
+    if (x !== x1) x += dx;
+    else if (y !== y1) y += dy;
+  }
+}
+
+function placeFeature(tiles, room, type) {
+  const cx = room.x + Math.floor(room.w / 2);
+  const cy = room.y + Math.floor(room.h / 2);
+  tiles[cy][cx] = type;
+}
+
+function hashStr(s) {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) {
+    h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h);
+}
+
+function shuffleArray(arr, rng) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+}
+
+// ═══════════════════════════════════════════════
+//  RENDERING
+// ═══════════════════════════════════════════════
+
+function render() {
+  if (!dungeon) { drawEmpty(); return; }
+
+  const { tiles, rooms, w, h, style } = dungeon;
+  const pal = PALETTES[style];
+  const ts = TILE_BASE * zoom;
+
+  canvas.width = Math.max(1, w * ts);
+  canvas.height = Math.max(1, h * ts);
+
+  // Background = void
+  ctx.fillStyle = '#0a0a12';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Draw tiles
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const tile = tiles[y][x];
+      if (tile === WALL) {
+        // Only draw wall if adjacent to a non-wall tile (visible wall edge)
+        let nearFloor = false;
+        for (let dy = -1; dy <= 1 && !nearFloor; dy++) {
+          for (let dx = -1; dx <= 1 && !nearFloor; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = x + dx, ny = y + dy;
+            if (nx >= 0 && nx < w && ny >= 0 && ny < h && tiles[ny][nx] !== WALL) nearFloor = true;
+          }
+        }
+        if (nearFloor) {
+          ctx.fillStyle = pal.wall;
+          ctx.fillRect(Math.floor(x * ts), Math.floor(y * ts), Math.ceil(ts), Math.ceil(ts));
+        }
+        continue;
+      }
+      ctx.fillStyle = tileColor(tile, pal);
+      ctx.fillRect(Math.floor(x * ts), Math.floor(y * ts), Math.ceil(ts), Math.ceil(ts));
+
+      // Door marker
+      if (tile === DOOR && ts >= 4) {
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        const inset = Math.max(1, ts * 0.2);
+        ctx.fillRect(Math.floor(x * ts + inset), Math.floor(y * ts + inset), Math.ceil(ts - inset * 2), Math.ceil(ts - inset * 2));
+      }
+    }
+  }
+
+  // Grid
+  if (showGrid && ts >= 3) {
+    ctx.strokeStyle = pal.grid;
+    ctx.lineWidth = 0.5;
+    ctx.beginPath();
+    for (let x = 0; x <= w; x++) {
+      ctx.moveTo(Math.floor(x * ts) + 0.5, 0);
+      ctx.lineTo(Math.floor(x * ts) + 0.5, h * ts);
+    }
+    for (let y = 0; y <= h; y++) {
+      ctx.moveTo(0, Math.floor(y * ts) + 0.5);
+      ctx.lineTo(w * ts, Math.floor(y * ts) + 0.5);
+    }
+    ctx.stroke();
+  }
+
+  // Room numbers
+  if (showRoomNums && ts >= 4) {
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const fontSize = Math.max(8, Math.min(ts * 1.2, 20));
+    ctx.font = `bold ${fontSize}px sans-serif`;
+
+    for (const room of rooms) {
+      const cx = (room.x + room.w / 2) * ts;
+      const cy = (room.y + room.h / 2) * ts;
+
+      // Shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillText(room.id + 1, cx + 1, cy + 1);
+
+      // Text
+      ctx.fillStyle = pal.roomNum;
+      ctx.fillText(room.id + 1, cx, cy);
+    }
+  }
+
+  // Stair icons
+  if (ts >= 6) {
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const t = tiles[y][x];
+        if (t === STAIR_UP || t === STAIR_DOWN) {
+          drawStairIcon(ctx, x, y, ts, t === STAIR_UP, pal);
+        }
+        if (t === TREASURE) {
+          drawTreasureIcon(ctx, x, y, ts, pal);
+        }
+      }
+    }
+  }
+
+  // Apply pan
+  canvas.style.transform = `translate(${panX}px, ${panY}px)`;
+  canvas.style.transformOrigin = '0 0';
+}
+
+function tileColor(tile, pal) {
+  switch (tile) {
+    case FLOOR:     return pal.floor;
+    case CORRIDOR:  return pal.corridor;
+    case DOOR:      return pal.door;
+    case STAIR_UP:  return pal.stairUp;
+    case STAIR_DOWN:return pal.stairDown;
+    case TREASURE:  return pal.treasure;
+    default:        return pal.wall;
+  }
+}
+
+function drawStairIcon(ctx, x, y, ts, isUp, pal) {
+  const cx = x * ts + ts / 2;
+  const cy = y * ts + ts / 2;
+  const s = ts * 0.3;
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = Math.max(1, ts * 0.1);
+  ctx.beginPath();
+  if (isUp) {
+    // Up arrow
+    ctx.moveTo(cx, cy - s);
+    ctx.lineTo(cx, cy + s);
+    ctx.moveTo(cx - s * 0.6, cy - s * 0.3);
+    ctx.lineTo(cx, cy - s);
+    ctx.lineTo(cx + s * 0.6, cy - s * 0.3);
+  } else {
+    // Down arrow
+    ctx.moveTo(cx, cy - s);
+    ctx.lineTo(cx, cy + s);
+    ctx.moveTo(cx - s * 0.6, cy + s * 0.3);
+    ctx.lineTo(cx, cy + s);
+    ctx.lineTo(cx + s * 0.6, cy + s * 0.3);
+  }
+  ctx.stroke();
+}
+
+function drawTreasureIcon(ctx, x, y, ts, pal) {
+  const cx = x * ts + ts / 2;
+  const cy = y * ts + ts / 2;
+  const s = ts * 0.25;
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  // Diamond shape
+  ctx.moveTo(cx, cy - s);
+  ctx.lineTo(cx + s, cy);
+  ctx.lineTo(cx, cy + s);
+  ctx.lineTo(cx - s, cy);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawEmpty() {
+  canvas.width = wrap.clientWidth;
+  canvas.height = wrap.clientHeight;
+  ctx.fillStyle = PALETTES.stone.bg;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#495057';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '16px sans-serif';
+  ctx.fillText('Click "Generate" to create a dungeon', canvas.width / 2, canvas.height / 2);
+}
+
+// ═══════════════════════════════════════════════
+//  UI CONTROLS
+// ═══════════════════════════════════════════════
+
+function zoomIn() { zoom = Math.min(zoom * 1.3, 8); render(); }
+function zoomOut() { zoom = Math.max(zoom / 1.3, 0.25); render(); }
+
+function resetZoom() {
+  if (!dungeon) { zoom = 1; panX = 0; panY = 0; render(); return; }
+  const wrapW = wrap.clientWidth;
+  const wrapH = wrap.clientHeight;
+  const scaleX = (wrapW - 20) / (dungeon.w * TILE_BASE);
+  const scaleY = (wrapH - 20) / (dungeon.h * TILE_BASE);
+  zoom = Math.min(scaleX, scaleY, 4);
+  panX = 0;
+  panY = 0;
+  render();
+}
+
+function toggleGrid() {
+  showGrid = !showGrid;
+  $('btnGrid').textContent = 'Grid: ' + (showGrid ? 'On' : 'Off');
+  render();
+}
+
+function toggleRoomNums() {
+  showRoomNums = !showRoomNums;
+  $('btnRoomNums').textContent = 'Rooms: ' + (showRoomNums ? 'On' : 'Off');
+  render();
+}
+
+function updateStats() {
+  if (!dungeon) return;
+  const { tiles, rooms, w, h, seed } = dungeon;
+  let floorTiles = 0, corridorTiles = 0, doorCount = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const t = tiles[y][x];
+      if (t === FLOOR || t === STAIR_UP || t === STAIR_DOWN || t === TREASURE) floorTiles++;
+      else if (t === CORRIDOR) corridorTiles++;
+      else if (t === DOOR) doorCount++;
+    }
+  }
+  $('stats').innerHTML = `
+    <div>Seed: <span class="text-brand-200">${seed}</span></div>
+    <div>Map: <span class="text-brand-200">${w}x${h}</span></div>
+    <div>Rooms: <span class="text-brand-200">${rooms.length}</span></div>
+    <div>Floor tiles: <span class="text-brand-200">${floorTiles}</span></div>
+    <div>Corridor tiles: <span class="text-brand-200">${corridorTiles}</span></div>
+    <div>Doors: <span class="text-brand-200">${doorCount}</span></div>
+  `;
+}
+
+function updateRoomList() {
+  if (!dungeon) return;
+  const typeIcons = {
+    entrance: '<span class="text-green-400 font-bold">▲</span>',
+    exit:     '<span class="text-red-400 font-bold">▼</span>',
+    treasure: '<span class="text-yellow-400 font-bold">◆</span>',
+    normal:   '<span class="text-brand-400">●</span>'
+  };
+  const typeNames = { entrance: 'Entrance', exit: 'Exit', treasure: 'Treasure', normal: 'Room' };
+  $('roomList').innerHTML = dungeon.rooms.map(r =>
+    `<div class="room-item rounded px-2 py-1.5 text-xs cursor-pointer" onclick="focusRoom(${r.id})">
+      <div class="flex items-center gap-1.5">
+        ${typeIcons[r.type]}
+        <span class="text-brand-200 font-medium">#${r.id + 1} ${typeNames[r.type]}</span>
+      </div>
+      <div class="text-brand-500 ml-5">${r.w}x${r.h} at (${r.x},${r.y})</div>
+    </div>`
+  ).join('');
+}
+
+function focusRoom(id) {
+  if (!dungeon) return;
+  const room = dungeon.rooms[id];
+  const ts = TILE_BASE * zoom;
+  const wrapW = wrap.clientWidth;
+  const wrapH = wrap.clientHeight;
+  const roomCenterX = (room.x + room.w / 2) * ts;
+  const roomCenterY = (room.y + room.h / 2) * ts;
+  panX = wrapW / 2 - roomCenterX;
+  panY = wrapH / 2 - roomCenterY;
+  render();
+}
+
+// ─── Export PNG ───
+function exportPNG() {
+  if (!dungeon) return;
+  const { tiles, w, h, style } = dungeon;
+  const pal = PALETTES[style];
+  const ts = TILE_BASE;
+  const offCanvas = document.createElement('canvas');
+  offCanvas.width = w * ts;
+  offCanvas.height = h * ts;
+  const offCtx = offCanvas.getContext('2d');
+
+  offCtx.fillStyle = '#0a0a12';
+  offCtx.fillRect(0, 0, offCanvas.width, offCanvas.height);
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const tile = tiles[y][x];
+      if (tile === WALL) {
+        let nearFloor = false;
+        for (let dy = -1; dy <= 1 && !nearFloor; dy++) {
+          for (let dx = -1; dx <= 1 && !nearFloor; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = x + dx, ny = y + dy;
+            if (nx >= 0 && nx < w && ny >= 0 && ny < h && tiles[ny][nx] !== WALL) nearFloor = true;
+          }
+        }
+        if (nearFloor) { offCtx.fillStyle = pal.wall; offCtx.fillRect(x * ts, y * ts, ts, ts); }
+        continue;
+      }
+      offCtx.fillStyle = tileColor(tile, pal);
+      offCtx.fillRect(x * ts, y * ts, ts, ts);
+      if (tile === DOOR) {
+        offCtx.fillStyle = 'rgba(0,0,0,0.3)';
+        offCtx.fillRect(x * ts + 1, y * ts + 1, ts - 2, ts - 2);
+      }
+    }
+  }
+
+  // Stairs and treasure icons
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const t = tiles[y][x];
+      if (t === STAIR_UP || t === STAIR_DOWN) drawStairIcon(offCtx, x, y, ts, t === STAIR_UP, pal);
+      if (t === TREASURE) drawTreasureIcon(offCtx, x, y, ts, pal);
+    }
+  }
+
+  // Legend
+  const legendH = 20;
+  const fullCanvas = document.createElement('canvas');
+  fullCanvas.width = offCanvas.width;
+  fullCanvas.height = offCanvas.height + legendH;
+  const fullCtx = fullCanvas.getContext('2d');
+  fullCtx.fillStyle = '#0d1117';
+  fullCtx.fillRect(0, 0, fullCanvas.width, fullCanvas.height);
+  fullCtx.drawImage(offCanvas, 0, 0);
+
+  // Legend bar
+  fullCtx.fillStyle = '#1a1a2a';
+  fullCtx.fillRect(0, offCanvas.height, fullCanvas.width, legendH);
+  const items = [
+    { c: pal.floor, l: 'Floor' }, { c: pal.corridor, l: 'Corridor' },
+    { c: pal.door, l: 'Door' }, { c: pal.stairUp, l: 'Stairs ▲' },
+    { c: pal.stairDown, l: 'Stairs ▼' }, { c: pal.treasure, l: 'Treasure' }
+  ];
+  fullCtx.font = '9px sans-serif';
+  fullCtx.textBaseline = 'middle';
+  let lx = 6;
+  for (const item of items) {
+    fullCtx.fillStyle = item.c;
+    fullCtx.fillRect(lx, offCanvas.height + 6, 8, 8);
+    fullCtx.fillStyle = '#aaa';
+    fullCtx.fillText(item.l, lx + 11, offCanvas.height + 11);
+    lx += fullCtx.measureText(item.l).width + 22;
+  }
+
+  const link = document.createElement('a');
+  link.download = `dungeon_${dungeon.seed}.png`;
+  link.href = fullCanvas.toDataURL('image/png');
+  link.click();
+}
+
+// ─── Keyboard shortcuts ───
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.key === 'g') generate();
+  if (e.key === '+' || e.key === '=') zoomIn();
+  if (e.key === '-') zoomOut();
+  if (e.key === '0') resetZoom();
+});
+
+// ─── Initial render ───
+drawEmpty();
+</script>
+</body>
+</html>
